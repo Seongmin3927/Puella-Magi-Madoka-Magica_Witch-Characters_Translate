@@ -19,14 +19,19 @@
   - 공용 PC 보안을 위한 `sessionStorage` 모드 및 저장 키 즉시 초기화 버튼
   - `vercel.json` 및 `public/_headers` 보안 HTTP 헤더(CSP, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`)
 
-## Vercel 공개 배포 방법 (무료, API 키 서버 은닉)
+## Cloudflare Pages 공개 배포 방법 (무료, API 키 서버 은닉)
 
-1. Vercel에서 본 GitHub 저장소를 Import합니다 (`Framework Preset: Vite`, 기본 빌드 명령 `npm run build`, 출력 `dist`).
-2. **Project Settings → Environment Variables**에 아래 **서버 전용 변수 중 1개 이상**을 등록합니다 (**절대 `VITE_`를 붙이지 마세요**):
-   - `GROQ_API_KEY` (추천 — 빠르고 일일 1,000회·20만 토큰 무료)
+1. Cloudflare Pages에서 본 GitHub 저장소를 연결합니다 (`Build command: npm run build`, `Build output directory: dist`).
+2. **Settings → Variables and Secrets (Environment variables)**에서 **Type: Secret (암호화)**으로 아래 **서버 전용 키 중 1개 이상**을 등록합니다 (**절대 `VITE_`를 붙이지 마세요**):
+   - `GROQ_API_KEY` (추천 — 무료 일일 1,000회·20만 토큰, 응답 1초 이내)
+   - `CEREBRAS_API_KEY` (무료 일일 100만 토큰)
    - `GEMINI_API_KEY` (Google AI Studio 무료 티어)
    - `OPENROUTER_API_KEY` (`openrouter/free` 자동 라우팅)
-3. 배포 완료 후 방문자는 별도의 API 키 입력 없이 `/api/translate`를 통해 무료 한국어 번역을 이용할 수 있습니다.
+3. `functions/api/translate.js`가 Cloudflare Pages Functions로 자동 배포되며, 방문자는 별도 키 입력 없이 `/api/translate`로 무료 한국어 번역을 이용할 수 있습니다. (`public/_headers` 보안 헤더도 자동 적용됩니다.)
+
+## Vercel 공개 배포 방법 (선택)
+
+Vercel 배포 시에도 `api/translate.js` 및 `vercel.json`이 동일하게 지원됩니다. Project Settings → Environment Variables에 동일한 서버 전용 키를 등록하세요.
 
 ## 로컬 개발 실행
 
