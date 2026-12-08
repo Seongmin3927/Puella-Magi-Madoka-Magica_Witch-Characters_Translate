@@ -1,4 +1,6 @@
 {
+  "installCommand": "if [ -n \"${npm_config_cache_dir:-$NPM_CONFIG_CACHE_DIR}\" ] && [ -z \"${npm_config_cache:-$NPM_CONFIG_CACHE}\" ]; then export npm_config_cache=\"${npm_config_cache_dir:-$NPM_CONFIG_CACHE_DIR}\"; fi; unset npm_config_cache_dir NPM_CONFIG_CACHE_DIR; npm install",
+  "buildCommand": "unset npm_config_cache_dir NPM_CONFIG_CACHE_DIR; npm run build",
   "headers": [
     {
       "source": "/(.*)",
