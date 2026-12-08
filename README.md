@@ -10,16 +10,25 @@
   - **음표체 (Musical)**: `MadokaMusical.ttf` (미등장 희귀 문자 `J/Q/W/X`는 고대체 자동 대체 + 호버 힌트 안내)
   - **라틴체 (Latin)**: `MajoPMMM6.ttf` (《마기아 레코드》·《발푸르기스의 회천》 계열)
   - **SVG 무손실 벡터 + WOFF2/TTF 웹폰트 하이브리드**: `scripts/extract-runes-svg.mjs` (`opentype.js`)로 원본 TTF에서 수학적 베지어 윤곽선을 무손실 추출해 [runeSvgPaths.js](src/data/runeSvgPaths.js)에 내장했으며, UI에서 **SVG 벡터 ↔ 웹폰트(WOFF2)** 실시간 전환 및 **필기 잉크 효과** 오버레이를 지원합니다.
-- **양방향 번역 파이프라인 (OmniRoute 무료 AI 게이트웨이 + Gemini API 지원)**
-  - **한/영/독 → 마녀문자**: 한국어 입력 시 **OmniRoute**(OpenAI 호환 로컬 무료 게이트웨이) 또는 **Gemini API (`gemini-2.5-flash`)**로 원작 고증 독일어(기본) 또는 영어로 번역합니다. 영어·독일어 입력 및 작중 원전 문구는 API 없이 100% 오프라인으로 즉시 변환됩니다.
-  - **독일어 특수문자 2가지 모드**: `Ä→AE, Ö→OE, Ü→UE, ß→SS` 이중자 치환(기본) 또는 `Ä/Ö/Ü/ß` 원작 전용 마녀문자 글리프 직접 출력 선택 가능
-  - **마녀문자 → 한/영 역번역**: 하단 26개 알파벳 + 숫자(`0–9`) + `ÄÖÜß` 가상 키보드로 문양을 조합해 띄어쓰기 복원 및 한국어/영어 자연어 역번역 실행
-- **작중 마녀 도감 & PNG 이미지 내보내기**
-  - 작중 대표 마녀 및 명대사 8종 프리셋 모달
-  - 문양 호버 시 알파벳 해독 힌트 툴팁
-  - Canvas API (`Path2D`) 기반 결계 테마 배경 / 투명 배경 2x 고해상도 PNG 저장
+- **안전한 양방향 번역 아키텍처 (서버리스 프록시 + 로컬 OmniRoute + BYOK)**
+  - **공개 배포 (Vercel Serverless Proxy `/api/translate`)**: 운영자의 무료 티어 키(`GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY` 등 — `VITE_` 접두사 없음)를 서버 환경변수에만 보관하고, IP당 분당 15회·일일 120회 Rate Limit 및 자동 폴백 체인으로 방문자에게 무료 번역을 제공합니다.
+  - **로컬 개발 (OmniRoute)**: `vite.config.js` 프록시를 통해 로컬 `http://127.0.0.1:20128/v1` OmniRoute 게이트웨이와 CORS 없이 연동됩니다.
+  - **오프라인 즉시 변환**: 영어·독일어 입력 및 작중 원전 8종 도감은 API 호출 없이 100% 오프라인으로 즉시 변환됩니다.
+- **보안 및 안정성 하드닝**
+  - 입력 글자 수 상한(원문 500자 / 역번역 300자 / PNG 300자), URL 스킴 검증, 프롬프트 인젝션 경계 지시
+  - 공용 PC 보안을 위한 `sessionStorage` 모드 및 저장 키 즉시 초기화 버튼
+  - `vercel.json` 및 `public/_headers` 보안 HTTP 헤더(CSP, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`)
 
-## 빠른 시작
+## Vercel 공개 배포 방법 (무료, API 키 서버 은닉)
+
+1. Vercel에서 본 GitHub 저장소를 Import합니다 (`Framework Preset: Vite`, 기본 빌드 명령 `npm run build`, 출력 `dist`).
+2. **Project Settings → Environment Variables**에 아래 **서버 전용 변수 중 1개 이상**을 등록합니다 (**절대 `VITE_`를 붙이지 마세요**):
+   - `GROQ_API_KEY` (추천 — 빠르고 일일 1,000회·20만 토큰 무료)
+   - `GEMINI_API_KEY` (Google AI Studio 무료 티어)
+   - `OPENROUTER_API_KEY` (`openrouter/free` 자동 라우팅)
+3. 배포 완료 후 방문자는 별도의 API 키 입력 없이 `/api/translate`를 통해 무료 한국어 번역을 이용할 수 있습니다.
+
+## 로컬 개발 실행
 
 ```bash
 cp .env.example .env
@@ -27,24 +36,14 @@ npm install
 npm run dev
 ```
 
-### OmniRoute 무료 AI 게이트웨이 연결 (선택, 0원)
-
-별도의 Gemini API 키 없이 무료 AI 번역을 사용하려면 [OmniRoute](https://github.com/cheaper-inference/OmniRoute)를 로컬에서 함께 실행합니다.
+로컬에서 OmniRoute를 함께 실행할 경우(보안상 루프백 바인딩 권장):
 
 ```bash
 npm install -g omniroute
-omniroute
+OMNIROUTE_SERVER_HOST=127.0.0.1 omniroute
 ```
 
-- Vite 개발 서버가 `/api/omniroute` 요청을 `http://127.0.0.1:20128`로 자동 프록시하여 CORS 없이 연결합니다.
-- OmniRoute 대시보드(`http://localhost:20128/dashboard`)에서 `AI Horde`(무계정 무료), `Groq`, `Cerebras`, `OpenRouter` 등 원하는 무료 프로바이더를 연결해 사용할 수 있습니다.
-
-### 원본 TTF에서 SVG 벡터 재추출
-
-```bash
-npm run extract:runes
-```
-
-## 저작권 안내
-- 마녀문자 디자인의 원저작권은 **극단 이누카레 / Magica Quartet (Aniplex, Shaft, MBS 등)**에 있습니다.
-- `public/fonts/`의 폰트 파일 및 추출된 벡터는 Puella Magi Wiki 커뮤니티의 비상업적 팬메이드 리소스를 기반으로 하며, **개인 학습 및 비상업적 팬 프로젝트 용도로만 사용**해야 합니다.
+## 저작권 및 면책 안내
+- 본 사이트는 영리 목적(광고·유료 기능·후원 등)이 전혀 없는 **비공식 비상업적 팬 프로젝트**입니다.
+- 마녀문자 디자인 및 작품 설정의 원저작권은 **Magica Quartet (Aniplex, Shaft, MBS 등) 및 극단 이누카레**에 있습니다.
+- `public/fonts/`의 폰트 및 추출 벡터는 Puella Magi Wiki 커뮤니티의 비상업적 팬메이드 리소스이며, 원저작권자의 요청 시 즉시 삭제 조치됩니다.

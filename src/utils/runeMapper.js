@@ -1,5 +1,7 @@
 import { getAuthenticGlyph, RUNE_HEIGHT, RUNE_STYLE_META } from '../data/runeSvgPaths';
 
+export const MAX_PNG_RUNES = 300;
+
 /**
  * Checks whether a string contains any Hangul (Korean) characters.
  */
@@ -140,6 +142,10 @@ export function exportRunesToPng({
   const renderable = tokens.filter((t) => t.type !== 'punct' || !compactMode);
   if (renderable.length === 0) {
     throw new Error('내보낼 마녀문자가 없습니다.');
+  }
+  const runeGlyphCount = renderable.filter((t) => t.type === 'rune').length;
+  if (runeGlyphCount > MAX_PNG_RUNES) {
+    throw new Error(`PNG 이미지는 최대 ${MAX_PNG_RUNES}글자까지 저장할 수 있습니다.`);
   }
 
   const isBarrier = bgTheme === 'barrier';

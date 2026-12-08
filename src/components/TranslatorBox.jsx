@@ -24,6 +24,7 @@ import {
   normalizeToRuneText,
   tokenizeRuneText,
 } from '../utils/runeMapper';
+import { MAX_FORWARD_LENGTH, MAX_REVERSE_LENGTH } from '../utils/geminiTranslator';
 
 /**
  * Bidirectional Translator Box (Option D Hybrid Authentic Witch Runes)
@@ -207,9 +208,11 @@ export default function TranslatorBox({
                   }`}
                 >
                   {inputHasKorean
-                    ? aiProvider === 'omniroute'
-                      ? `OmniRoute (${aiModelLabel}) → ${targetLang === 'de' ? '독일어' : '영어'}`
-                      : `Gemini AI → ${targetLang === 'de' ? '독일어' : '영어'}`
+                    ? aiProvider === 'server'
+                      ? `무료 번역 서버 → ${targetLang === 'de' ? '독일어' : '영어'}`
+                      : aiProvider === 'omniroute'
+                        ? `OmniRoute (${aiModelLabel}) → ${targetLang === 'de' ? '독일어' : '영어'}`
+                        : `Gemini AI → ${targetLang === 'de' ? '독일어' : '영어'}`
                     : '오프라인 즉시 치환'}
                 </span>
               </div>
@@ -217,8 +220,9 @@ export default function TranslatorBox({
               <textarea
                 id="forward-text-input"
                 rows={5}
+                maxLength={MAX_FORWARD_LENGTH}
                 value={forwardInput}
-                onChange={(e) => onForwardInputChange(e.target.value)}
+                onChange={(e) => onForwardInputChange(e.target.value.slice(0, MAX_FORWARD_LENGTH))}
                 onKeyDown={handleForwardKeyDown}
                 placeholder="예: 구제의 마녀 / DIE ERMÄßIGUNGSHEXE / PROLOG IM HIMMEL"
                 className="w-full resize-none rounded-xl border border-[#2F2342] bg-[#0D0A12] p-3.5 font-sans text-sm leading-relaxed text-[#F3ECE1] placeholder-[#F3ECE1]/30 transition focus:border-[#D4AF37]/65 focus:outline-none"
@@ -230,8 +234,13 @@ export default function TranslatorBox({
                     ? '독일어 전용 글리프(Ä·Ö·Ü·ß) 직접 출력 활성'
                     : '독일어 특수문자 자동 치환: Ä→AE · Ö→OE · Ü→UE · ß→SS'}
                 </span>
-                <span className="font-mono text-[#D4AF37]/75">Ctrl + Enter</span>
+                <span className="font-mono text-[#D4AF37]/75">
+                  {forwardInput.length}/{MAX_FORWARD_LENGTH} · Ctrl+Enter
+                </span>
               </div>
+              <p className="mt-1.5 text-[11px] text-[#F3ECE1]/45">
+                ※ 개인정보·비밀번호 등 민감한 정보는 입력하지 마세요 (한국어 번역 시 외부 AI API로 전송됩니다).
+              </p>
             </div>
 
             {/* Action Bar */}
@@ -473,7 +482,7 @@ export default function TranslatorBox({
                   입력된 마녀문자 열 ({styleMeta.shortLabel})
                 </span>
                 <span className="font-mono text-[11px] text-[#F3ECE1]/50">
-                  {countRunes(reverseInput, { preserveGermanSpecial: true })} 글자
+                  {countRunes(reverseInput, { preserveGermanSpecial: true })}/{MAX_REVERSE_LENGTH} 글자
                 </span>
               </div>
 
@@ -511,10 +520,11 @@ export default function TranslatorBox({
                 <input
                   id="reverse-latin-input"
                   type="text"
+                  maxLength={MAX_REVERSE_LENGTH}
                   value={reverseInput}
                   onChange={(e) =>
                     onReverseInputChange(
-                      normalizeToRuneText(e.target.value, {
+                      normalizeToRuneText(e.target.value.slice(0, MAX_REVERSE_LENGTH), {
                         compact: false,
                         preserveGermanSpecial: true,
                       })
