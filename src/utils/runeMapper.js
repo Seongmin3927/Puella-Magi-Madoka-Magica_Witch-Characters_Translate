@@ -16,10 +16,6 @@ export function containsKorean(text = '') {
  *   Applies canon digraph rules: Ä -> AE, Ö -> OE, Ü -> UE, ß -> SS (uppercased)
  * - Direct Glyph Mode (preserveGermanSpecial = true):
  *   Preserves Ä, Ö, Ü, ß directly so MadokaRunes-2.0 dedicated German glyphs render.
- *
- * @param {string} input
- * @param {{ compact?: boolean, preserveGermanSpecial?: boolean }} options
- * @returns {string}
  */
 export function normalizeToRuneText(
   input = '',
@@ -30,7 +26,6 @@ export function normalizeToRuneText(
   let normalized = input;
 
   if (preserveGermanSpecial) {
-    // Protect Ä, Ö, Ü, ß while stripping other Latin accents (e.g., É -> E)
     normalized = normalized
       .replace(/[Ää]/g, '\uE001')
       .replace(/[Öö]/g, '\uE002')
@@ -58,14 +53,19 @@ export function normalizeToRuneText(
     return normalized.replace(/[^A-Z0-9ÄÖÜß]/g, '');
   }
 
+  // Preserve intentional line breaks while collapsing horizontal spaces per line
   return normalized
-    .replace(/[^A-Z0-9ÄÖÜß\s\-.,!?:;'"()]/g, '')
-    .replace(/[ \t]+/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[—–]/g, ' — ')
+    .replace(/[^A-Z0-9ÄÖÜß\s\-—.,!?:;'"()/]/g, '')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .join('\n')
     .trim();
 }
 
 /**
- * Splits normalized text into renderable authentic Witch Rune tokens.
+ * Splits normalized text into flat renderable authentic Witch Rune tokens.
  */
 export function tokenizeRuneText(
   text = '',
@@ -111,6 +111,120 @@ export function tokenizeRuneText(
 }
 
 /**
+ * Groups Witch Rune text into semantic clauses and intact word units so lines
+ * NEVER split awkwardly mid-word and break cleanly at clause/phrase boundaries
+ * (newlines, commas, semicolons, em-dashes, slashes, sentence punctuation).
+ *
+ * Even when `compact` (원작 결계 모드) is enabled, spaces/punctuation are visually
+ * omitted while preserving word/clause boundaries for clean semantic line-breaking.
+ */
+export function groupRunesByMeaning(
+  text = '',
+  { compact = false, runeStyle = 'archaic', preserveGermanSpecial = false } = {}
+) {
+  // Normalize WITH spaces/punctuation first so we retain true word & clause boundaries
+  const structuredText = normalizeToRuneText(text, {
+    compact: false,
+    preserveGermanSpecial,
+  });
+  const displayNormalized = normalizeToRuneText(text, {
+    compact,
+    preserveGermanSpecial,
+  });
+
+  if (!structuredText) {
+    return { normalized: displayNormalized, clauses: [], totalRunes: 0 };
+  }
+
+  const rawLines = structuredText.split('\n');
+  const clauses = [];
+  let tokenSeq = 0;
+  let totalRunes = 0;
+
+  const tokenizeWordStr = (rawWord) => {
+    const wordTokens = [];
+    for (let i = 0; i < rawWord.length; i += 1) {
+      const char = rawWord[i];
+      if (compact && !/[A-Z0-9ÄÖÜß]/.test(char)) {
+        continue;
+      }
+      const resolved = getAuthenticGlyph(char, runeStyle);
+      if (resolved) {
+        wordTokens.push({
+          id: `rn-${tokenSeq++}-${char}`,
+          type: 'rune',
+          char,
+          glyph: resolved.glyph,
+          fallbackUsed: resolved.fallbackUsed,
+        });
+        totalRunes += 1;
+      } else if (!compact) {
+        wordTokens.push({
+          id: `pt-${tokenSeq++}`,
+          type: 'punct',
+          char,
+        });
+      }
+    }
+    return wordTokens;
+  };
+
+  // Split each line into semantic clauses at punctuation boundaries (, ; : . ! ? — /)
+  const CLAUSE_END_RE = /[,;:.!?]$/;
+  const CLAUSE_SEP_RE = /^[—/]$/;
+
+  rawLines.forEach((rawLine, lineIdx) => {
+    const rawWords = rawLine.split(' ').filter(Boolean);
+    if (rawWords.length === 0) return;
+
+    let currentClauseWords = [];
+
+    const flushClause = () => {
+      if (currentClauseWords.length > 0) {
+        clauses.push({
+          id: `cl-${lineIdx}-${clauses.length}`,
+          words: currentClauseWords,
+        });
+        currentClauseWords = [];
+      }
+    };
+
+    rawWords.forEach((rawWord, wordIdx) => {
+      // Standalone clause separator like "—" or "/" starts a new semantic line
+      if (CLAUSE_SEP_RE.test(rawWord)) {
+        flushClause();
+        return;
+      }
+
+      const wordTokens = tokenizeWordStr(rawWord);
+      if (wordTokens.length > 0) {
+        currentClauseWords.push({
+          id: `wd-${lineIdx}-${wordIdx}-${tokenSeq}`,
+          raw: rawWord,
+          tokens: wordTokens,
+        });
+      }
+
+      // Break into a new semantic clause after comma/semicolon/sentence punctuation
+      // when there are still more words following on the same line
+      if (CLAUSE_END_RE.test(rawWord) && wordIdx < rawWords.length - 1) {
+        flushClause();
+      }
+    });
+
+    flushClause();
+  });
+
+  // If total runes are short (<= 18) and there were no explicit newlines, keep single clause
+  // unless an explicit separator ("—" or "/") divided a Witch Name and Epithet
+  return {
+    normalized: displayNormalized,
+    clauses,
+    totalRunes,
+  };
+}
+
+/**
  * Counts how many valid Witch Rune glyphs exist in the text.
  */
 export function countRunes(text = '', { preserveGermanSpecial = false } = {}) {
@@ -120,7 +234,7 @@ export function countRunes(text = '', { preserveGermanSpecial = false } = {}) {
 
 /**
  * Renders the authentic Witch Runes directly onto an HTML5 Canvas using Path2D
- * (filling exact Bézier contours extracted from the canonical TTF fonts)
+ * with semantic word & clause line-breaking (never splitting words mid-word),
  * and downloads a crisp 2x high-DPI PNG image.
  */
 export function exportRunesToPng({
@@ -133,18 +247,16 @@ export function exportRunesToPng({
   preserveGermanSpecial = false,
   bgTheme = 'barrier',
 }) {
-  const { tokens } = tokenizeRuneText(text, {
+  const { clauses, totalRunes } = groupRunesByMeaning(text, {
     compact: compactMode,
     runeStyle,
     preserveGermanSpecial,
   });
 
-  const renderable = tokens.filter((t) => t.type !== 'punct' || !compactMode);
-  if (renderable.length === 0) {
+  if (totalRunes === 0 || clauses.length === 0) {
     throw new Error('내보낼 마녀문자가 없습니다.');
   }
-  const runeGlyphCount = renderable.filter((t) => t.type === 'rune').length;
-  if (runeGlyphCount > MAX_PNG_RUNES) {
+  if (totalRunes > MAX_PNG_RUNES) {
     throw new Error(`PNG 이미지는 최대 ${MAX_PNG_RUNES}글자까지 저장할 수 있습니다.`);
   }
 
@@ -154,58 +266,55 @@ export function exportRunesToPng({
   // Layout parameters (logical CSS pixels, scaled by DPR = 2)
   const glyphH = compactMode ? 52 : 56;
   const scale = glyphH / RUNE_HEIGHT;
-  const gapX = compactMode ? 2 : 7;
-  const spaceW = compactMode ? 0 : 24;
-  const lineGap = 20;
-  const maxPerLine = compactMode ? 18 : 16;
+  const charGap = compactMode ? 2 : 6;
+  const wordGap = compactMode ? 3 : 24;
+  const lineGap = 22;
+  const maxLinePx = 780;
   const padX = isBarrier ? 76 : 44;
   const padTop = isBarrier ? 74 : 36;
   const hasFooter = isBarrier && (decodedLatin || koreanMeaning);
   const footerHeight = hasFooter ? 96 : 0;
   const padBottom = isBarrier ? 56 : 36;
 
-  // Group tokens into visual lines
-  const lines = [];
-  let currentLine = [];
-  let countInLine = 0;
-
-  for (const token of renderable) {
-    if (token.type === 'newline') {
-      lines.push(currentLine);
-      currentLine = [];
-      countInLine = 0;
-      continue;
-    }
-    if (
-      countInLine >= maxPerLine &&
-      (token.type === 'space' || compactMode || countInLine >= maxPerLine + 2)
-    ) {
-      lines.push(currentLine);
-      currentLine = [];
-      countInLine = 0;
-      if (token.type === 'space') continue;
-    }
-    currentLine.push(token);
-    countInLine += 1;
-  }
-  if (currentLine.length > 0) {
-    lines.push(currentLine);
-  }
-
   const getTokenWidth = (tok) => {
-    if (tok.type === 'space') return spaceW;
     if (tok.type === 'rune' && tok.glyph) {
       return Math.max(Math.round(tok.glyph.width * scale), 18);
     }
     return 18;
   };
 
-  const measureLine = (line) =>
-    line.reduce((acc, tok, idx) => acc + getTokenWidth(tok) + (idx > 0 ? gapX : 0), 0);
+  const measureWord = (word) =>
+    word.tokens.reduce((acc, tok, idx) => acc + getTokenWidth(tok) + (idx > 0 ? charGap : 0), 0);
 
-  const maxLineWidth = Math.max(...lines.map(measureLine), 320);
+  // Build visual lines by packing intact semantic words within each clause
+  const visualLines = [];
+  for (const clause of clauses) {
+    let lineWords = [];
+    let linePx = 0;
+
+    for (const word of clause.words) {
+      const wPx = measureWord(word);
+      const addedPx = lineWords.length > 0 ? wordGap + wPx : wPx;
+
+      if (lineWords.length > 0 && linePx + addedPx > maxLinePx) {
+        visualLines.push({ words: lineWords, width: linePx });
+        lineWords = [word];
+        linePx = wPx;
+      } else {
+        lineWords.push(word);
+        linePx += addedPx;
+      }
+    }
+
+    if (lineWords.length > 0) {
+      visualLines.push({ words: lineWords, width: linePx });
+    }
+  }
+
+  const maxLineWidth = Math.max(...visualLines.map((l) => l.width), 320);
   const canvasW = Math.max(maxLineWidth + padX * 2, isBarrier ? 700 : 320);
-  const runesBlockH = lines.length * glyphH + Math.max(0, lines.length - 1) * lineGap;
+  const runesBlockH =
+    visualLines.length * glyphH + Math.max(0, visualLines.length - 1) * lineGap;
   const canvasH = padTop + runesBlockH + footerHeight + padBottom;
 
   const dpr = 2;
@@ -221,7 +330,6 @@ export function exportRunesToPng({
     ctx.fillStyle = '#0D0A12';
     ctx.fillRect(0, 0, canvasW, canvasH);
 
-    // Radial Soul Gem magenta glow
     const rad = ctx.createRadialGradient(
       canvasW * 0.5,
       padTop + runesBlockH * 0.5,
@@ -236,7 +344,6 @@ export function exportRunesToPng({
     ctx.fillStyle = rad;
     ctx.fillRect(0, 0, canvasW, canvasH);
 
-    // Geometric barrier crosshatch
     ctx.save();
     ctx.strokeStyle = 'rgba(212, 175, 55, 0.05)';
     ctx.lineWidth = 1;
@@ -249,7 +356,6 @@ export function exportRunesToPng({
     }
     ctx.restore();
 
-    // Ornate Antique Gold double frame
     ctx.strokeStyle = 'rgba(212, 175, 55, 0.55)';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(18, 18, canvasW - 36, canvasH - 36);
@@ -258,7 +364,6 @@ export function exportRunesToPng({
     ctx.lineWidth = 1;
     ctx.strokeRect(25, 25, canvasW - 50, canvasH - 50);
 
-    // Corner diamonds
     const corners = [
       [18, 18],
       [canvasW - 18, 18],
@@ -276,7 +381,6 @@ export function exportRunesToPng({
       ctx.fill();
     }
 
-    // Top baroque badge with active authentic script name
     ctx.fillStyle = 'rgba(212, 175, 55, 0.78)';
     ctx.font = '600 10px Cinzel, Georgia, serif';
     ctx.textAlign = 'center';
@@ -287,70 +391,68 @@ export function exportRunesToPng({
     );
   }
 
-  // 2. Draw authentic filled Bézier runes
+  // 2. Draw authentic filled Bézier runes grouped by semantic words
   const fillColor = '#F3ECE1';
 
-  lines.forEach((line, lineIdx) => {
-    const lineW = measureLine(line);
-    let cursorX = (canvasW - lineW) / 2;
+  visualLines.forEach((line, lineIdx) => {
+    let cursorX = (canvasW - line.width) / 2;
     const baseY = padTop + lineIdx * (glyphH + lineGap);
 
-    line.forEach((token) => {
-      const tokW = getTokenWidth(token);
+    line.words.forEach((word, wIdx) => {
+      if (wIdx > 0) cursorX += wordGap;
 
-      if (token.type === 'space') {
-        cursorX += tokW + gapX;
-        return;
-      }
+      word.tokens.forEach((token, tIdx) => {
+        if (tIdx > 0) cursorX += charGap;
+        const tokW = getTokenWidth(token);
 
-      if (token.type === 'punct' || !token.glyph) {
+        if (token.type === 'punct' || !token.glyph) {
+          ctx.save();
+          ctx.fillStyle = '#D4AF37';
+          ctx.font = '600 24px Georgia, serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(token.char, cursorX + tokW / 2, baseY + glyphH * 0.55);
+          ctx.restore();
+          cursorX += tokW;
+          return;
+        }
+
+        const glyph = token.glyph;
+        const path2d = new Path2D(glyph.d);
+
         ctx.save();
-        ctx.fillStyle = '#D4AF37';
-        ctx.font = '600 24px Georgia, serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(token.char, cursorX + tokW / 2, baseY + glyphH * 0.55);
+        ctx.translate(cursorX + tokW / 2, baseY + glyphH / 2);
+
+        if (handwrittenInk) {
+          const angleRad = ((glyph.tilt || 0) * Math.PI) / 180;
+          ctx.transform(1, 0, -0.16, 1, 0, glyph.dy || 0);
+          ctx.rotate(angleRad);
+        }
+
+        ctx.scale(scale, scale);
+        ctx.translate(-glyph.width / 2, -glyph.height / 2);
+
+        if (handwrittenInk) {
+          ctx.save();
+          ctx.translate(2.1, 1.8);
+          ctx.strokeStyle = 'rgba(225, 29, 72, 0.58)';
+          ctx.lineWidth = 2.4;
+          ctx.lineJoin = 'round';
+          ctx.stroke(path2d);
+          ctx.restore();
+        }
+
+        if (isBarrier) {
+          ctx.shadowColor = 'rgba(225, 29, 72, 0.36)';
+          ctx.shadowBlur = 10;
+        }
+
+        ctx.fillStyle = fillColor;
+        ctx.fill(path2d);
+
         ctx.restore();
-        cursorX += tokW + gapX;
-        return;
-      }
-
-      const glyph = token.glyph;
-      const path2d = new Path2D(glyph.d);
-
-      ctx.save();
-      ctx.translate(cursorX + tokW / 2, baseY + glyphH / 2);
-
-      if (handwrittenInk) {
-        const angleRad = ((glyph.tilt || 0) * Math.PI) / 180;
-        ctx.transform(1, 0, -0.16, 1, 0, glyph.dy || 0);
-        ctx.rotate(angleRad);
-      }
-
-      ctx.scale(scale, scale);
-      ctx.translate(-glyph.width / 2, -glyph.height / 2);
-
-      // Optional Handwritten magenta offset ink echo
-      if (handwrittenInk) {
-        ctx.save();
-        ctx.translate(2.1, 1.8);
-        ctx.strokeStyle = 'rgba(225, 29, 72, 0.58)';
-        ctx.lineWidth = 2.4;
-        ctx.lineJoin = 'round';
-        ctx.stroke(path2d);
-        ctx.restore();
-      }
-
-      if (isBarrier) {
-        ctx.shadowColor = 'rgba(225, 29, 72, 0.36)';
-        ctx.shadowBlur = 10;
-      }
-
-      ctx.fillStyle = fillColor;
-      ctx.fill(path2d);
-
-      ctx.restore();
-      cursorX += tokW + gapX;
+        cursorX += tokW;
+      });
     });
   });
 

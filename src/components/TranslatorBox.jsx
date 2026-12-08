@@ -21,8 +21,8 @@ import {
   containsKorean,
   countRunes,
   exportRunesToPng,
+  groupRunesByMeaning,
   normalizeToRuneText,
-  tokenizeRuneText,
 } from '../utils/runeMapper';
 import { MAX_FORWARD_LENGTH, MAX_REVERSE_LENGTH } from '../utils/geminiTranslator';
 
@@ -73,16 +73,21 @@ export default function TranslatorBox({
       ? forwardResult.translatedOriginal
       : forwardResult.runeAlphabet || '';
 
-  const { normalized: displayLatin, tokens: forwardTokens } = tokenizeRuneText(
-    rawForwardRuneSource,
-    {
-      compact: compactMode,
-      runeStyle,
-      preserveGermanSpecial,
-    }
-  );
+  const {
+    normalized: displayLatin,
+    clauses: forwardClauses,
+    totalRunes: forwardRuneCount,
+  } = groupRunesByMeaning(rawForwardRuneSource, {
+    compact: compactMode,
+    runeStyle,
+    preserveGermanSpecial,
+  });
 
-  const { normalized: reverseNormalized, tokens: reverseTokens } = tokenizeRuneText(reverseInput, {
+  const {
+    normalized: reverseNormalized,
+    clauses: reverseClauses,
+    totalRunes: reverseRuneCount,
+  } = groupRunesByMeaning(reverseInput, {
     compact: false,
     runeStyle,
     preserveGermanSpecial: true,
@@ -321,34 +326,41 @@ export default function TranslatorBox({
                 </span>
               </div>
 
-              {/* Barrier Rune Canvas */}
-              <div className="barrier-stage relative flex min-h-[205px] flex-col items-center justify-center rounded-xl border border-[#D4AF37]/30 px-5 py-7">
-                {forwardTokens.length > 0 ? (
-                  <div
-                    className={`flex max-w-full flex-wrap items-center justify-center ${
-                      compactMode ? 'gap-x-0.5 gap-y-2.5' : 'gap-x-1.5 gap-y-3'
-                    }`}
-                  >
-                    {forwardTokens.map((tok) => {
-                      if (tok.type === 'newline') {
-                        return <div key={tok.id} className="basis-full h-1" />;
-                      }
-                      if (tok.type === 'space') {
-                        return <span key={tok.id} className="inline-block w-5" aria-hidden="true" />;
-                      }
-                      return (
-                        <RuneGlyph
-                          key={tok.id}
-                          char={tok.char}
-                          runeStyle={runeStyle}
-                          renderEngine={renderEngine}
-                          handwrittenInk={handwrittenInk}
-                          height={compactMode ? 48 : 54}
-                          showHint={true}
-                        />
-                      );
-                    })}
-                  </div>
+              {/* Barrier Rune Canvas (grouped by semantic clauses & intact words) */}
+              <div className="barrier-stage relative flex min-h-[205px] flex-col items-center justify-center gap-y-3.5 rounded-xl border border-[#D4AF37]/30 px-5 py-7">
+                {forwardRuneCount > 0 ? (
+                  forwardClauses.map((clause) => (
+                    <div
+                      key={clause.id}
+                      className={`flex max-w-full flex-wrap items-center justify-center ${
+                        compactMode ? 'gap-x-0.5 gap-y-2.5' : 'gap-x-5 gap-y-3'
+                      }`}
+                    >
+                      {clause.words.map((word) => {
+                        const isMegaWord = word.tokens.length > 14;
+                        return (
+                          <span
+                            key={word.id}
+                            className={`inline-flex items-center justify-center ${
+                              isMegaWord ? 'flex-wrap gap-y-2' : 'flex-nowrap'
+                            } ${compactMode ? 'gap-x-0.5' : 'gap-x-1'}`}
+                          >
+                            {word.tokens.map((tok) => (
+                              <RuneGlyph
+                                key={tok.id}
+                                char={tok.char}
+                                runeStyle={runeStyle}
+                                renderEngine={renderEngine}
+                                handwrittenInk={handwrittenInk}
+                                height={compactMode ? 46 : isMegaWord ? 46 : 52}
+                                showHint={true}
+                              />
+                            ))}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ))
                 ) : (
                   <div className="text-center">
                     <p className="font-display text-sm tracking-widest text-[#D4AF37]/60">
@@ -460,7 +472,7 @@ export default function TranslatorBox({
                 )}
                 <button
                   type="button"
-                  disabled={forwardTokens.length === 0}
+                  disabled={forwardRuneCount === 0}
                   onClick={handleExportPng}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4AF37]/55 bg-[#D4AF37]/15 px-3.5 py-1.5 text-xs font-semibold text-[#F2D675] transition hover:bg-[#D4AF37]/25 disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -486,23 +498,35 @@ export default function TranslatorBox({
                 </span>
               </div>
 
-              <div className="barrier-stage flex min-h-[152px] flex-wrap items-center justify-center gap-x-1 gap-y-2.5 rounded-xl border border-[#D4AF37]/30 px-4 py-5">
-                {reverseTokens.length > 0 ? (
-                  reverseTokens.map((tok) =>
-                    tok.type === 'space' ? (
-                      <span key={tok.id} className="inline-block w-4" />
-                    ) : (
-                      <RuneGlyph
-                        key={tok.id}
-                        char={tok.char}
-                        runeStyle={runeStyle}
-                        renderEngine={renderEngine}
-                        handwrittenInk={handwrittenInk}
-                        height={44}
-                        showHint={true}
-                      />
-                    )
-                  )
+              <div className="barrier-stage flex min-h-[152px] flex-col items-center justify-center gap-y-2.5 rounded-xl border border-[#D4AF37]/30 px-4 py-5">
+                {reverseRuneCount > 0 ? (
+                  reverseClauses.map((clause) => (
+                    <div
+                      key={clause.id}
+                      className="flex max-w-full flex-wrap items-center justify-center gap-x-4 gap-y-2.5"
+                    >
+                      {clause.words.map((word) => (
+                        <span
+                          key={word.id}
+                          className={`inline-flex items-center justify-center gap-x-1 ${
+                            word.tokens.length > 14 ? 'flex-wrap gap-y-1.5' : 'flex-nowrap'
+                          }`}
+                        >
+                          {word.tokens.map((tok) => (
+                            <RuneGlyph
+                              key={tok.id}
+                              char={tok.char}
+                              runeStyle={runeStyle}
+                              renderEngine={renderEngine}
+                              handwrittenInk={handwrittenInk}
+                              height={42}
+                              showHint={true}
+                            />
+                          ))}
+                        </span>
+                      ))}
+                    </div>
+                  ))
                 ) : (
                   <p className="text-center text-xs text-[#F3ECE1]/40">
                     아래의 마녀문자 가상 키보드에서 원작 문양을 클릭하면 여기에 누적됩니다.
@@ -666,7 +690,7 @@ export default function TranslatorBox({
               </div>
               <button
                 type="button"
-                disabled={reverseTokens.length === 0}
+                disabled={reverseRuneCount === 0}
                 onClick={handleExportPng}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4AF37]/50 bg-[#D4AF37]/12 px-3 py-1.5 text-xs font-semibold text-[#F2D675] transition hover:bg-[#D4AF37]/25 disabled:opacity-40"
               >
