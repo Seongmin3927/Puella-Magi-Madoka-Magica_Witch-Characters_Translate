@@ -1,14 +1,16 @@
 /**
  * Vercel Serverless API Proxy: /api/translate
  *
- * Keeps all AI provider API keys strictly on the server (never exposed via VITE_*).
- * Supports automatic fallback across free-tier providers configured in Vercel Environment Variables:
- *   1. GROQ_API_KEY          (Groq OpenAI-compatible, fast free tier)
- *   2. GEMINI_API_KEY        (Google AI Studio free tier)
- *   3. OPENROUTER_API_KEY    (OpenRouter :free models)
- *   4. OPENAI_COMPAT_URL     (+ OPENAI_COMPAT_API_KEY, OPENAI_COMPAT_MODEL — e.g. hosted OmniRoute)
+ * Full feature parity with Cloudflare Pages Function (functions/api/translate.js).
+ * Keeps all AI provider API keys strictly in Vercel Environment Variables
+ * (NEVER prefixed with VITE_ so they never leak into browser JS).
  *
- * Includes IP-based sliding-window rate limiting, strict input validation, and prompt-injection guards.
+ * Supported server-side environment variables (checked in priority order with auto-fallback):
+ *   1. GROQ_API_KEY          (+ optional GROQ_MODEL; auto-discovers active account models)
+ *   2. CEREBRAS_API_KEY      (+ optional CEREBRAS_MODEL, default: llama3.1-8b)
+ *   3. GEMINI_API_KEY        (+ optional GEMINI_MODEL, default: gemini-2.5-flash)
+ *   4. OPENROUTER_API_KEY    (+ optional OPENROUTER_MODEL, default: openrouter/free)
+ *   5. OPENAI_COMPAT_URL     (+ optional OPENAI_COMPAT_API_KEY, OPENAI_COMPAT_MODEL)
  */
 
 const MAX_TRANSLATE_LEN = 500;
@@ -16,8 +18,20 @@ const MAX_DECODE_LEN = 300;
 const RATE_LIMIT_PER_MINUTE = 15;
 const RATE_LIMIT_PER_DAY = 120;
 
-// In-memory per-instance rate limiter (effective against bursts on warm serverless instances)
+const DEFAULT_GROQ_MODELS = [
+  'qwen/qwen3.8-27b',
+  'openai/gpt-oss-20b',
+  'openai/gpt-oss-120b',
+  'llama-3.1-8b-instant',
+  'llama-3.3-70b-versatile',
+];
+
+const NON_CHAT_MODEL_PATTERN =
+  /whisper|guard|safeguard|tts|orpheus|playai|distil-whisper|embedding|moderation|speech|audio|vision-preview/i;
+
+// Per-instance caches
 const ipBuckets = new Map();
+let cachedGroqModel = null;
 
 function getClientIp(req) {
   const fwd = req.headers['x-forwarded-for'];
@@ -47,14 +61,14 @@ function checkRateLimit(ip) {
     return {
       allowed: false,
       retryAfter: 3600,
-      message: '일일 무료 번역 한도(IP당 120회)에 도달했습니다. 내일 다시 이용하거나 본인 API 키를 입력해 주세요.',
+      message:
+        '일일 무료 번역 한도(IP당 120회)에 도달했습니다. 내일 다시 이용하거나 설정에서 본인 API 키를 입력해 주세요.',
     };
   }
 
   timestamps.push(now);
   ipBuckets.set(ip, timestamps);
 
-  // Prevent unbounded memory growth
   if (ipBuckets.size > 5000) {
     const oldestKey = ipBuckets.keys().next().value;
     ipBuckets.delete(oldestKey);
@@ -65,6 +79,7 @@ function checkRateLimit(ip) {
 
 function parseJsonResponse(rawText = '') {
   const cleaned = String(rawText)
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
@@ -87,12 +102,23 @@ function getConfiguredProviders() {
   const providers = [];
 
   if (process.env.GROQ_API_KEY?.trim()) {
+    const customModel = process.env.GROQ_MODEL ? process.env.GROQ_MODEL.trim() : '';
     providers.push({
       id: 'groq',
-      type: 'openai',
+      type: 'groq',
       baseUrl: 'https://api.groq.com/openai/v1',
       apiKey: process.env.GROQ_API_KEY.trim(),
-      model: (process.env.GROQ_MODEL || 'openai/gpt-oss-20b').trim(),
+      model: customModel,
+    });
+  }
+
+  if (process.env.CEREBRAS_API_KEY?.trim()) {
+    providers.push({
+      id: 'cerebras',
+      type: 'openai',
+      baseUrl: 'https://api.cerebras.ai/v1',
+      apiKey: process.env.CEREBRAS_API_KEY.trim(),
+      model: (process.env.CEREBRAS_MODEL || 'llama3.1-8b').trim(),
     });
   }
 
@@ -128,26 +154,26 @@ function getConfiguredProviders() {
   return providers;
 }
 
-async function callOpenAiProvider(provider, systemPrompt, userPrompt) {
+async function callOpenAiSingle({ baseUrl, apiKey, model, id, systemPrompt, userPrompt, origin }) {
   const headers = {
     'Content-Type': 'application/json',
     Accept: 'application/json',
   };
-  if (provider.apiKey) {
-    headers.Authorization = `Bearer ${provider.apiKey}`;
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
   }
-  if (provider.id === 'openrouter') {
-    headers['HTTP-Referer'] = 'https://madoka-rune-translator.vercel.app';
+  if (id === 'openrouter') {
+    headers['HTTP-Referer'] = origin || 'https://madoka-rune-translator.vercel.app';
     headers['X-Title'] = 'Madoka Witch Runes Translator';
   }
 
-  const res = await fetch(`${provider.baseUrl}/chat/completions`, {
+  const res = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers,
     body: JSON.stringify({
-      model: provider.model,
+      model,
       temperature: 0.3,
-      max_tokens: 350,
+      max_tokens: 1024,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
@@ -158,14 +184,101 @@ async function callOpenAiProvider(provider, systemPrompt, userPrompt) {
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     const msg = body?.error?.message || `HTTP ${res.status}`;
-    throw new Error(`${provider.id}: ${msg}`);
+    const err = new Error(`${id}(${model}): ${msg}`);
+    err.status = res.status;
+    throw err;
   }
 
   const content = body?.choices?.[0]?.message?.content;
-  if (!content) {
-    throw new Error(`${provider.id}: empty response`);
+  if (!content || !String(content).trim()) {
+    throw new Error(`${id}(${model}): empty response`);
   }
-  return { rawText: content, provider: provider.id, model: body?.model || provider.model };
+
+  return { rawText: content, provider: id, model: body?.model || model };
+}
+
+/**
+ * Discovers active chat text models enabled on the user's Groq account via /v1/models
+ * so model deprecations/rotations never break production.
+ */
+async function discoverGroqModels(provider) {
+  try {
+    const res = await fetch(`${provider.baseUrl}/models`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${provider.apiKey}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) return [];
+    const json = await res.json().catch(() => null);
+    const list = Array.isArray(json?.data) ? json.data : [];
+
+    const usable = list
+      .filter((m) => m?.id && m?.active !== false && !NON_CHAT_MODEL_PATTERN.test(m.id))
+      .map((m) => m.id);
+
+    const score = (id) => {
+      if (/qwen/i.test(id)) return 100;
+      if (/gpt-oss-120b/i.test(id)) return 95;
+      if (/gpt-oss-20b/i.test(id)) return 90;
+      if (/llama-3\.3-70b/i.test(id)) return 85;
+      if (/llama-4/i.test(id)) return 82;
+      if (/llama-3\.1-8b/i.test(id)) return 75;
+      if (/compound/i.test(id)) return 10;
+      return 50;
+    };
+
+    return usable.sort((a, b) => score(b) - score(a));
+  } catch {
+    return [];
+  }
+}
+
+async function callGroqWithFallback(provider, systemPrompt, userPrompt, origin) {
+  const tried = new Set();
+  const initialCandidates = [];
+
+  if (provider.model) initialCandidates.push(provider.model);
+  if (cachedGroqModel) initialCandidates.push(cachedGroqModel);
+  for (const m of DEFAULT_GROQ_MODELS) initialCandidates.push(m);
+
+  let lastError = null;
+
+  const tryList = async (candidates) => {
+    for (const model of candidates) {
+      if (!model || tried.has(model)) continue;
+      tried.add(model);
+      try {
+        const res = await callOpenAiSingle({
+          baseUrl: provider.baseUrl,
+          apiKey: provider.apiKey,
+          model,
+          id: 'groq',
+          systemPrompt,
+          userPrompt,
+          origin,
+        });
+        cachedGroqModel = model;
+        return res;
+      } catch (err) {
+        lastError = err;
+        if (err?.status === 401 || err?.status === 403) {
+          throw err;
+        }
+      }
+    }
+    return null;
+  };
+
+  const firstHit = await tryList(initialCandidates);
+  if (firstHit) return firstHit;
+
+  const discovered = await discoverGroqModels(provider);
+  const secondHit = await tryList(discovered.slice(0, 6));
+  if (secondHit) return secondHit;
+
+  throw lastError || new Error('groq: no accessible chat model found');
 }
 
 async function callGeminiProvider(provider, systemPrompt, userPrompt) {
@@ -181,7 +294,7 @@ async function callGeminiProvider(provider, systemPrompt, userPrompt) {
       contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
       generationConfig: {
         temperature: 0.3,
-        maxOutputTokens: 350,
+        maxOutputTokens: 512,
         responseMimeType: 'application/json',
       },
     }),
@@ -197,6 +310,7 @@ async function callGeminiProvider(provider, systemPrompt, userPrompt) {
   if (!content) {
     throw new Error('gemini: empty response');
   }
+
   return { rawText: content, provider: 'gemini', model: provider.model };
 }
 
@@ -255,6 +369,7 @@ export default async function handler(req, res) {
       ok: providers.length > 0,
       configured: providers.length > 0,
       providersCount: providers.length,
+      runtime: 'vercel',
     });
   }
 
@@ -265,7 +380,7 @@ export default async function handler(req, res) {
   if (providers.length === 0) {
     return res.status(503).json({
       error:
-        '서버 측 무료 AI API 키가 아직 설정되지 않았습니다. Vercel 프로젝트 환경변수(GROQ_API_KEY, GEMINI_API_KEY 또는 OPENROUTER_API_KEY)를 등록하거나, 설정 모달에서 본인 API 키를 입력해 주세요.',
+        'Vercel 환경변수에 서버 전용 무료 AI API 키가 아직 설정되지 않았습니다. Project Settings → Environment Variables에 GROQ_API_KEY, CEREBRAS_API_KEY, GEMINI_API_KEY 또는 OPENROUTER_API_KEY를 추가하고 재배포해 주세요.',
     });
   }
 
@@ -293,14 +408,27 @@ export default async function handler(req, res) {
   }
 
   const { systemPrompt, userPrompt } = buildPrompts({ action, text, targetLang });
+  const origin = req.headers.origin || '';
 
   const errors = [];
   for (const provider of providers) {
     try {
-      const result =
-        provider.type === 'gemini'
-          ? await callGeminiProvider(provider, systemPrompt, userPrompt)
-          : await callOpenAiProvider(provider, systemPrompt, userPrompt);
+      let result;
+      if (provider.type === 'groq') {
+        result = await callGroqWithFallback(provider, systemPrompt, userPrompt, origin);
+      } else if (provider.type === 'gemini') {
+        result = await callGeminiProvider(provider, systemPrompt, userPrompt);
+      } else {
+        result = await callOpenAiSingle({
+          baseUrl: provider.baseUrl,
+          apiKey: provider.apiKey,
+          model: provider.model,
+          id: provider.id,
+          systemPrompt,
+          userPrompt,
+          origin,
+        });
+      }
 
       const parsed = parseJsonResponse(result.rawText);
       return res.status(200).json({
@@ -317,6 +445,6 @@ export default async function handler(req, res) {
 
   return res.status(502).json({
     error: '현재 무료 번역 서버 요청이 혼잡합니다. 잠시 후 다시 시도해 주세요.',
-    detail: errors.length > 0 ? errors[0].slice(0, 120) : undefined,
+    detail: errors.length > 0 ? errors[0].slice(0, 160) : undefined,
   });
 }
