@@ -1,0 +1,141 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Canonical Community Witch Rune Webfonts (Hybrid WOFF2 + TTF)
+ * Non-commercial fan project use only. Original designs © Gekidan Inu Curry / Magica Quartet.
+ */
+@font-face {
+  font-family: 'MadokaRunes-Standard';
+  src:
+    url('/fonts/MadokaRunes-2.0.woff2') format('woff2'),
+    url('/fonts/MadokaRunes-2.0.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'MadokaRunes-Musical';
+  src:
+    url('/fonts/MadokaMusical.woff2') format('woff2'),
+    url('/fonts/MadokaMusical.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'MadokaRunes-Latin';
+  src:
+    url('/fonts/MajoPMMM6.woff2') format('woff2'),
+    url('/fonts/MajoPMMM6.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #0d0a12;
+    color: #f3ece1;
+    font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+}
+
+/* Gekidan Inu Curry / Shaft-inspired Witch Labyrinth Backdrop */
+.labyrinth-backdrop {
+  background-color: #0d0a12;
+  background-image:
+    radial-gradient(circle at 18% 12%, rgba(225, 29, 72, 0.14) 0%, transparent 42%),
+    radial-gradient(circle at 84% 18%, rgba(212, 175, 55, 0.08) 0%, transparent 38%),
+    radial-gradient(circle at 50% 88%, rgba(126, 34, 206, 0.11) 0%, transparent 48%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(212, 175, 55, 0.022) 0px,
+      rgba(212, 175, 55, 0.022) 1px,
+      transparent 1px,
+      transparent 28px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(225, 29, 72, 0.02) 0px,
+      rgba(225, 29, 72, 0.02) 1px,
+      transparent 1px,
+      transparent 28px
+    );
+}
+
+/* Ornate Barrier Frame */
+.labyrinth-frame {
+  position: relative;
+  background: linear-gradient(165deg, rgba(28, 21, 40, 0.92) 0%, rgba(16, 12, 24, 0.96) 100%);
+  border: 1px solid rgba(212, 175, 55, 0.28);
+  box-shadow:
+    inset 0 0 0 1px rgba(225, 29, 72, 0.12),
+    0 18px 48px rgba(0, 0, 0, 0.65);
+}
+
+.labyrinth-frame::before,
+.labyrinth-frame::after {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid #d4af37;
+  transform: rotate(45deg);
+  pointer-events: none;
+  background: #0d0a12;
+}
+
+.labyrinth-frame::before {
+  top: -5px;
+  left: -5px;
+}
+
+.labyrinth-frame::after {
+  bottom: -5px;
+  right: -5px;
+}
+
+/* Subtle paper-cut collage barrier pattern inside output stage */
+.barrier-stage {
+  background-color: #0b0810;
+  background-image:
+    radial-gradient(ellipse at center, rgba(225, 29, 72, 0.11) 0%, rgba(13, 10, 18, 0.95) 72%),
+    linear-gradient(to right, rgba(212, 175, 55, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(212, 175, 55, 0.035) 1px, transparent 1px);
+  background-size: 100% 100%, 32px 32px, 32px 32px;
+}
+
+/* Rune Hover Glow */
+.rune-glyph-wrap {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), filter 180ms ease;
+}
+
+.rune-glyph-wrap:hover {
+  transform: translateY(-3px) scale(1.1);
+  filter: drop-shadow(0 0 10px rgba(225, 29, 72, 0.72));
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0d0a12;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #332549;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #d4af37;
+}

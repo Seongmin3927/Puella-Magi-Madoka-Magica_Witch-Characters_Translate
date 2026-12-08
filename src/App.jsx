@@ -1,0 +1,659 @@
+import React, { useEffect, useState } from 'react';
+import {
+  BookOpen,
+  KeyRound,
+  Sparkles,
+  X,
+  CheckCircle2,
+  ShieldAlert,
+  Radio,
+  RefreshCw,
+  ExternalLink,
+  AlertCircle,
+} from 'lucide-react';
+import FontStyleToggle from './components/FontStyleToggle';
+import TranslatorBox from './components/TranslatorBox';
+import RuneKeyboard from './components/RuneKeyboard';
+import LoreDictionaryModal from './components/LoreDictionaryModal';
+import RuneGlyph from './components/RuneGlyph';
+import { containsKorean } from './utils/runeMapper';
+import {
+  decodeRunesToLanguage,
+  getAiConfig,
+  saveAiConfig,
+  testOmniRouteConnection,
+  translateToRunes,
+} from './utils/geminiTranslator';
+
+const INITIAL_INPUT = 'DIE ERMÄßIGUNGSHEXE';
+
+export default function App() {
+  // Core Option D (Hybrid Authentic Witch Runes) controls
+  const [direction, setDirection] = useState('encode');
+  const [targetLang, setTargetLang] = useState('de');
+  const [compactMode, setCompactMode] = useState(false);
+  const [runeStyle, setRuneStyle] = useState('archaic');
+  const [renderEngine, setRenderEngine] = useState('svg');
+  const [handwrittenInk, setHandwrittenInk] = useState(false);
+  const [preserveGermanSpecial, setPreserveGermanSpecial] = useState(false);
+
+  // Forward (Encode) state
+  const [forwardInput, setForwardInput] = useState(INITIAL_INPUT);
+  const [forwardResult, setForwardResult] = useState({
+    sourceText: INITIAL_INPUT,
+    translatedOriginal: 'DIE ERMÄßIGUNGSHEXE',
+    runeAlphabet: 'DIE ERMAESSIGUNGSHEXE',
+    koreanMeaning: '구제의 마녀 (성질: 자비)',
+    note: '',
+    notice: '작중 원전 일치 (크림힐트 그레트헨 · 구제의 마녀)',
+    error: '',
+    requiresApiKey: false,
+  });
+  const [isForwardLoading, setIsForwardLoading] = useState(false);
+
+  // Reverse (Decode) state
+  const [reverseInput, setReverseInput] = useState('');
+  const [reverseResult, setReverseResult] = useState({
+    rawRunes: '',
+    restoredText: '',
+    detectedLanguage: '',
+    koreanTranslation: '',
+    englishTranslation: '',
+    note: '',
+    error: '',
+    requiresApiKey: false,
+  });
+  const [isReverseLoading, setIsReverseLoading] = useState(false);
+
+  // Modals & AI Provider state (OmniRoute / Gemini)
+  const [isLoreOpen, setIsLoreOpen] = useState(false);
+  const [isApiModalOpen, setIsApiModalOpen] = useState(false);
+  const [aiConfig, setAiConfig] = useState(() => getAiConfig());
+  const [draftConfig, setDraftConfig] = useState(() => getAiConfig());
+
+  // OmniRoute live connection check state
+  const [omniStatus, setOmniStatus] = useState({
+    checking: false,
+    connected: false,
+    models: [],
+    error: '',
+  });
+
+  // Automatically probe OmniRoute once on startup if OmniRoute is the active provider
+  useEffect(() => {
+    if (aiConfig.provider !== 'omniroute') return;
+    let cancelled = false;
+    testOmniRouteConnection({
+      baseUrl: aiConfig.omnirouteUrl,
+      apiKey: aiConfig.omnirouteApiKey,
+    }).then((res) => {
+      if (cancelled) return;
+      setOmniStatus({
+        checking: false,
+        connected: res.ok,
+        models: res.models || [],
+        error: res.error || '',
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [aiConfig.provider, aiConfig.omnirouteUrl, aiConfig.omnirouteApiKey]);
+
+  // Instant offline conversion when typing non-Korean (English / German) text
+  useEffect(() => {
+    const trimmed = forwardInput.trim();
+    if (!trimmed) {
+      setForwardResult({
+        sourceText: '',
+        translatedOriginal: '',
+        runeAlphabet: '',
+        koreanMeaning: '',
+        note: '',
+        notice: '',
+        error: '',
+        requiresApiKey: false,
+      });
+      return;
+    }
+
+    if (!containsKorean(trimmed)) {
+      let cancelled = false;
+      translateToRunes({ text: trimmed, targetLang }).then((res) => {
+        if (!cancelled) {
+          setForwardResult({
+            ...res,
+            error: res.error || '',
+          });
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [forwardInput, targetLang]);
+
+  const handleRunForwardTranslate = async () => {
+    if (!forwardInput.trim()) return;
+    setIsForwardLoading(true);
+    try {
+      const res = await translateToRunes({
+        text: forwardInput,
+        targetLang,
+      });
+      setForwardResult({
+        ...res,
+        error: res.error || '',
+      });
+    } catch (err) {
+      setForwardResult((prev) => ({
+        ...prev,
+        error: `AI 번역 호출에 실패했습니다: ${err?.message || '알 수 없는 오류'}`,
+      }));
+    } finally {
+      setIsForwardLoading(false);
+    }
+  };
+
+  const handleRunReverseDecode = async (overrideInput) => {
+    const targetInput = typeof overrideInput === 'string' ? overrideInput : reverseInput;
+    if (!targetInput.trim()) return;
+    setDirection('decode');
+    setIsReverseLoading(true);
+    try {
+      const res = await decodeRunesToLanguage({ runeInput: targetInput });
+      setReverseResult({
+        ...res,
+        error: '',
+      });
+    } catch (err) {
+      setReverseResult((prev) => ({
+        ...prev,
+        error: `역번역 API 호출에 실패했습니다: ${err?.message || '알 수 없는 오류'}`,
+      }));
+    } finally {
+      setIsReverseLoading(false);
+    }
+  };
+
+  const handleSelectPreset = ({ text, koreanMeaning, germanOriginal, title }) => {
+    setDirection('encode');
+    setForwardInput(text);
+    setForwardResult({
+      sourceText: text,
+      translatedOriginal: germanOriginal || text,
+      runeAlphabet: text,
+      koreanMeaning: koreanMeaning || '',
+      note: '',
+      notice: `마녀 도감 프리셋 로드됨 (${title})`,
+      error: '',
+      requiresApiKey: false,
+    });
+  };
+
+  const handleLoadToDecoder = (runeText) => {
+    setDirection('decode');
+    setReverseInput(runeText);
+    handleRunReverseDecode(runeText);
+  };
+
+  const handleRuneKeyPress = (char) => {
+    if (direction !== 'decode') {
+      setDirection('decode');
+    }
+    setReverseInput((prev) => `${prev}${char}`);
+  };
+
+  const handleRuneSpace = () => {
+    if (direction !== 'decode') {
+      setDirection('decode');
+    }
+    setReverseInput((prev) => (prev.endsWith(' ') || !prev ? prev : `${prev} `));
+  };
+
+  const handleRuneBackspace = () => {
+    setReverseInput((prev) => prev.slice(0, -1));
+  };
+
+  const handleClearReverse = () => {
+    setReverseInput('');
+    setReverseResult({
+      rawRunes: '',
+      restoredText: '',
+      detectedLanguage: '',
+      koreanTranslation: '',
+      englishTranslation: '',
+      note: '',
+      error: '',
+      requiresApiKey: false,
+    });
+  };
+
+  const handleOpenSettings = () => {
+    const latest = getAiConfig();
+    setDraftConfig(latest);
+    setIsApiModalOpen(true);
+  };
+
+  const handleTestOmniRoute = async () => {
+    setOmniStatus((prev) => ({ ...prev, checking: true, error: '' }));
+    const res = await testOmniRouteConnection({
+      baseUrl: draftConfig.omnirouteUrl,
+      apiKey: draftConfig.omnirouteApiKey,
+    });
+    setOmniStatus({
+      checking: false,
+      connected: res.ok,
+      models: res.models || [],
+      error: res.error || '',
+    });
+    if (res.ok && res.models?.length > 0 && !draftConfig.omnirouteModel) {
+      setDraftConfig((prev) => ({ ...prev, omnirouteModel: res.models[0] }));
+    }
+  };
+
+  const handleSaveAiSettings = (e) => {
+    e.preventDefault();
+    const saved = saveAiConfig(draftConfig);
+    setAiConfig(saved);
+    setIsApiModalOpen(false);
+  };
+
+  const isConnectedBadge =
+    aiConfig.provider === 'omniroute' ? omniStatus.connected : Boolean(aiConfig.geminiApiKey);
+
+  return (
+    <div className="labyrinth-backdrop min-h-screen pb-14 text-[#F3ECE1]">
+      {/* Top Baroque Accent Ribbon */}
+      <div className="h-1 w-full bg-gradient-to-r from-[#0D0A12] via-[#E11D48] to-[#D4AF37]" />
+
+      {/* Header */}
+      <header className="mx-auto max-w-6xl px-4 pb-5 pt-7 sm:px-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3.5">
+            <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#D4AF37]/55 bg-[#161022] p-1.5 shadow-magenta">
+              <RuneGlyph
+                char="M"
+                runeStyle={runeStyle}
+                renderEngine={renderEngine}
+                handwrittenInk={handwrittenInk}
+                height={34}
+                showHint={false}
+              />
+              <span className="absolute -bottom-1 -right-1 h-2.5 w-2.5 rotate-45 border border-[#D4AF37] bg-[#E11D48]" />
+            </div>
+
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-display text-xl font-bold tracking-wider text-[#F3ECE1] sm:text-2xl">
+                  마녀문자 번역기
+                </h1>
+                <span className="rounded border border-[#D4AF37]/40 bg-[#D4AF37]/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-widest text-[#F2D675]">
+                  Authentic Witch Runes
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-[#F3ECE1]/60 sm:text-sm">
+                《마법소녀 마도카☆마기카》 원작 고대체·현대체·음표체·라틴체 하이브리드 번역기
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsLoreOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4AF37]/45 bg-[#181224] px-3.5 py-2 text-xs font-semibold text-[#F2D675] transition hover:border-[#D4AF37] hover:bg-[#221934]"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              마녀 도감
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenSettings}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition ${
+                isConnectedBadge
+                  ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300 hover:border-emerald-400'
+                  : 'border-[#2F2342] bg-[#161120] text-[#F3ECE1]/80 hover:border-[#E11D48]/60 hover:text-white'
+              }`}
+            >
+              {isConnectedBadge ? (
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              ) : (
+                <Radio className="h-3.5 w-3.5 text-[#D4AF37]" />
+              )}
+              {aiConfig.provider === 'omniroute'
+                ? omniStatus.connected
+                  ? `OmniRoute 연결됨 (${aiConfig.omnirouteModel})`
+                  : 'OmniRoute 연결 설정'
+                : aiConfig.geminiApiKey
+                  ? 'Gemini AI 연결됨'
+                  : 'AI 번역 연결 설정'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto max-w-6xl space-y-5 px-4 sm:px-6">
+        <FontStyleToggle
+          targetLang={targetLang}
+          onTargetLangChange={setTargetLang}
+          compactMode={compactMode}
+          onCompactModeChange={setCompactMode}
+          runeStyle={runeStyle}
+          onRuneStyleChange={setRuneStyle}
+          handwrittenInk={handwrittenInk}
+          onHandwrittenInkChange={setHandwrittenInk}
+          renderEngine={renderEngine}
+          onRenderEngineChange={setRenderEngine}
+          preserveGermanSpecial={preserveGermanSpecial}
+          onPreserveGermanSpecialChange={setPreserveGermanSpecial}
+        />
+
+        <TranslatorBox
+          direction={direction}
+          onDirectionChange={setDirection}
+          targetLang={targetLang}
+          compactMode={compactMode}
+          runeStyle={runeStyle}
+          renderEngine={renderEngine}
+          handwrittenInk={handwrittenInk}
+          preserveGermanSpecial={preserveGermanSpecial}
+          forwardInput={forwardInput}
+          onForwardInputChange={setForwardInput}
+          forwardResult={forwardResult}
+          isForwardLoading={isForwardLoading}
+          onRunForwardTranslate={handleRunForwardTranslate}
+          onClearForward={() => setForwardInput('')}
+          reverseInput={reverseInput}
+          onReverseInputChange={setReverseInput}
+          reverseResult={reverseResult}
+          isReverseLoading={isReverseLoading}
+          onRunReverseDecode={() => handleRunReverseDecode()}
+          onReverseBackspace={handleRuneBackspace}
+          onClearReverse={handleClearReverse}
+          aiProvider={aiConfig.provider}
+          aiModelLabel={aiConfig.omnirouteModel}
+          onOpenLoreModal={() => setIsLoreOpen(true)}
+          onOpenApiModal={handleOpenSettings}
+        />
+
+        <RuneKeyboard
+          runeStyle={runeStyle}
+          renderEngine={renderEngine}
+          handwrittenInk={handwrittenInk}
+          onKeyPress={handleRuneKeyPress}
+          onSpace={handleRuneSpace}
+          onBackspace={handleRuneBackspace}
+          onClear={handleClearReverse}
+          onDecode={() => handleRunReverseDecode()}
+          hasReverseInput={Boolean(reverseInput.trim())}
+        />
+      </main>
+
+      {/* Footer */}
+      <footer className="mx-auto mt-10 max-w-6xl px-4 text-center text-[11px] text-[#F3ECE1]/40 sm:px-6">
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+          <span className="inline-flex items-center gap-1">
+            <Sparkles className="h-3 w-3 text-[#E11D48]" />
+            원작 마녀문자 무손실 벡터 + WOFF2 하이브리드
+          </span>
+          <span>·</span>
+          <span>비상업적 팬 프로젝트 전용 (원작 디자인 © Gekidan Inu Curry / Magica Quartet)</span>
+          <span>·</span>
+          <span>
+            AI 번역: {aiConfig.provider === 'omniroute' ? 'OmniRoute (OpenAI 호환)' : 'Gemini 2.5 Flash'}
+          </span>
+        </div>
+      </footer>
+
+      {/* Lore Dictionary Modal */}
+      <LoreDictionaryModal
+        isOpen={isLoreOpen}
+        onClose={() => setIsLoreOpen(false)}
+        onSelectPreset={handleSelectPreset}
+        onLoadToDecoder={handleLoadToDecoder}
+        runeStyle={runeStyle}
+        renderEngine={renderEngine}
+        handwrittenInk={handwrittenInk}
+      />
+
+      {/* AI Provider Settings Modal (OmniRoute + Gemini) */}
+      {isApiModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setIsApiModalOpen(false)}
+        >
+          <div
+            className="labyrinth-frame max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Radio className="h-4 w-4 text-[#D4AF37]" />
+                <h2 className="font-display text-base font-bold text-[#F3ECE1]">
+                  AI 번역 엔진 연결 설정
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsApiModalOpen(false)}
+                className="rounded-lg border border-[#2F2342] p-1.5 text-[#F3ECE1]/65 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Provider Selector Tabs */}
+            <div className="mb-4 grid grid-cols-2 rounded-xl border border-[#2F2342] bg-[#0D0A12] p-1">
+              <button
+                type="button"
+                onClick={() => setDraftConfig((prev) => ({ ...prev, provider: 'omniroute' }))}
+                className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                  draftConfig.provider === 'omniroute'
+                    ? 'bg-[#E11D48] text-white shadow-magenta'
+                    : 'text-[#F3ECE1]/65 hover:text-[#F3ECE1]'
+                }`}
+              >
+                OmniRoute (무료 게이트웨이)
+              </button>
+              <button
+                type="button"
+                onClick={() => setDraftConfig((prev) => ({ ...prev, provider: 'gemini' }))}
+                className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                  draftConfig.provider === 'gemini'
+                    ? 'bg-[#E11D48] text-white shadow-magenta'
+                    : 'text-[#F3ECE1]/65 hover:text-[#F3ECE1]'
+                }`}
+              >
+                Gemini API (직접 호출)
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveAiSettings} className="space-y-3.5">
+              {draftConfig.provider === 'omniroute' ? (
+                <>
+                  <div className="flex items-center justify-between rounded-lg border border-[#D4AF37]/30 bg-[#140E1F] px-3 py-2 text-xs">
+                    <span className="text-[#F3ECE1]/75">
+                      로컬 OmniRoute 대시보드에서 무료 프로바이더를 연결하세요.
+                    </span>
+                    <a
+                      href="http://localhost:20128/dashboard"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ml-2 inline-flex shrink-0 items-center gap-1 font-semibold text-[#F2D675] hover:underline"
+                    >
+                      대시보드 열기
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="omni-url-input"
+                      className="mb-1 block text-[11px] font-medium text-[#D4AF37]"
+                    >
+                      OpenAI 호환 Base URL (기본: Vite CORS 프록시)
+                    </label>
+                    <input
+                      id="omni-url-input"
+                      type="text"
+                      value={draftConfig.omnirouteUrl}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({ ...prev, omnirouteUrl: e.target.value }))
+                      }
+                      placeholder="/api/omniroute/v1"
+                      className="w-full rounded-lg border border-[#2F2342] bg-[#0D0A12] px-3 py-2 font-mono text-xs text-[#F3ECE1] focus:border-[#D4AF37]/65 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="omni-key-input"
+                      className="mb-1 block text-[11px] font-medium text-[#D4AF37]"
+                    >
+                      OmniRoute API Key (선택 — 로컬 무인증 모드면 비워도 됨)
+                    </label>
+                    <input
+                      id="omni-key-input"
+                      type="password"
+                      value={draftConfig.omnirouteApiKey}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({ ...prev, omnirouteApiKey: e.target.value }))
+                      }
+                      placeholder="sk-..."
+                      className="w-full rounded-lg border border-[#2F2342] bg-[#0D0A12] px-3 py-2 font-mono text-xs text-[#F3ECE1] placeholder-[#F3ECE1]/30 focus:border-[#D4AF37]/65 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label
+                        htmlFor="omni-model-input"
+                        className="text-[11px] font-medium text-[#D4AF37]"
+                      >
+                        사용할 모델 또는 콤보(Combo) 이름
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleTestOmniRoute}
+                        disabled={omniStatus.checking}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#D4AF37]/45 bg-[#D4AF37]/10 px-2 py-0.5 text-[11px] font-semibold text-[#F2D675] hover:bg-[#D4AF37]/20 disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${omniStatus.checking ? 'animate-spin' : ''}`}
+                        />
+                        연결 테스트 · 모델 조회
+                      </button>
+                    </div>
+                    <input
+                      id="omni-model-input"
+                      type="text"
+                      value={draftConfig.omnirouteModel}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({ ...prev, omnirouteModel: e.target.value }))
+                      }
+                      placeholder="예: auto 또는 대시보드 모델 ID"
+                      className="w-full rounded-lg border border-[#2F2342] bg-[#0D0A12] px-3 py-2 font-mono text-xs text-[#F3ECE1] focus:border-[#D4AF37]/65 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Connection Test Result & Discovered Models */}
+                  {omniStatus.error && (
+                    <div className="flex items-start gap-2 rounded-lg border border-[#E11D48]/45 bg-[#E11D48]/10 p-2.5 text-[11px] text-[#FDA4AF]">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{omniStatus.error}</span>
+                    </div>
+                  )}
+
+                  {omniStatus.connected && (
+                    <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-2.5 text-[11px] text-emerald-200">
+                      <p className="font-semibold">
+                        ✓ OmniRoute 연결 성공 ({omniStatus.models.length}개 모델 감지됨)
+                      </p>
+                      {omniStatus.models.length > 0 && (
+                        <div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+                          {omniStatus.models.slice(0, 24).map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() =>
+                                setDraftConfig((prev) => ({ ...prev, omnirouteModel: m }))
+                              }
+                              className={`rounded border px-2 py-0.5 font-mono text-[10px] transition ${
+                                draftConfig.omnirouteModel === m
+                                  ? 'border-[#E11D48] bg-[#E11D48] text-white'
+                                  : 'border-emerald-400/30 bg-[#0D0A12]/80 text-emerald-200 hover:border-[#D4AF37]'
+                              }`}
+                            >
+                              {m}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="text-xs leading-relaxed text-[#F3ECE1]/65">
+                    Google AI Studio에서 발급한 무료 API 키로{' '}
+                    <code className="rounded bg-[#0D0A12] px-1.5 py-0.5 text-[#F2D675]">
+                      gemini-2.5-flash
+                    </code>
+                    를 직접 호출합니다.
+                  </p>
+                  <div>
+                    <label
+                      htmlFor="gemini-api-key-input"
+                      className="mb-1 block text-[11px] font-medium text-[#D4AF37]"
+                    >
+                      VITE_GEMINI_API_KEY (브라우저 로컬 저장)
+                    </label>
+                    <input
+                      id="gemini-api-key-input"
+                      type="password"
+                      value={draftConfig.geminiApiKey}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({ ...prev, geminiApiKey: e.target.value }))
+                      }
+                      placeholder="AIza..."
+                      className="w-full rounded-lg border border-[#2F2342] bg-[#0D0A12] px-3 py-2 font-mono text-xs text-[#F3ECE1] placeholder-[#F3ECE1]/30 focus:border-[#D4AF37]/65 focus:outline-none"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div className="flex items-start gap-2 rounded-lg border border-[#2F2342] bg-[#0D0A12]/80 p-2.5 text-[11px] text-[#F3ECE1]/55">
+                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D4AF37]" />
+                <span>
+                  설정은 브라우저 <code>localStorage</code>에만 저장되며 외부 서버로 전송되지
+                  않습니다. 영어·독일어 변환과 도감 프리셋은 오프라인으로 항상 동작합니다.
+                </span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsApiModalOpen(false)}
+                  className="rounded-lg border border-[#2F2342] px-3 py-1.5 text-xs text-[#F3ECE1]/70 hover:text-white"
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-[#E11D48] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#BE123C]"
+                >
+                  저장 및 적용
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
