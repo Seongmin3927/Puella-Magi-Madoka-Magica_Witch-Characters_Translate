@@ -17,6 +17,7 @@ import TranslatorBox from './components/TranslatorBox';
 import RuneKeyboard from './components/RuneKeyboard';
 import LoreDictionaryModal from './components/LoreDictionaryModal';
 import RuneGlyph from './components/RuneGlyph';
+import { useRuneKeyboardSync } from './hooks/useRuneKeyboardSync';
 import { containsKorean } from './utils/runeMapper';
 import {
   clearAiConfig,
@@ -42,6 +43,7 @@ export default function App() {
   const [renderEngine, setRenderEngine] = useState('svg');
   const [handwrittenInk, setHandwrittenInk] = useState(false);
   const [preserveGermanSpecial, setPreserveGermanSpecial] = useState(false);
+  const [keyboardSyncEnabled, setKeyboardSyncEnabled] = useState(true);
 
   // Forward (Encode) state
   const [forwardInput, setForwardInput] = useState(INITIAL_INPUT);
@@ -267,6 +269,20 @@ export default function App() {
     });
   };
 
+  // Real-time physical keyboard <-> Witch Rune sync in decode mode
+  const { activeKey } = useRuneKeyboardSync({
+    enabled:
+      direction === 'decode' &&
+      keyboardSyncEnabled &&
+      !isLoreOpen &&
+      !isApiModalOpen,
+    onRuneKey: handleRuneKeyPress,
+    onSpace: handleRuneSpace,
+    onBackspace: handleRuneBackspace,
+    onClear: handleClearReverse,
+    onDecode: () => handleRunReverseDecode(),
+  });
+
   const handleOpenSettings = () => {
     const latest = getAiConfig();
     setDraftConfig(latest);
@@ -464,6 +480,10 @@ export default function App() {
           onClear={handleClearReverse}
           onDecode={() => handleRunReverseDecode()}
           hasReverseInput={Boolean(reverseInput.trim())}
+          activeKey={activeKey}
+          isDecodeMode={direction === 'decode'}
+          keyboardSyncEnabled={keyboardSyncEnabled}
+          onToggleKeyboardSync={() => setKeyboardSyncEnabled((prev) => !prev)}
         />
       </main>
 
